@@ -13,7 +13,6 @@
 
 #include <dragon/dictionary.hpp>
 #include <dragon/serializable.hpp>
-#include "cpp_serializers.hpp"
 #include <mpi.h>
 #include <sycl/sycl.hpp>
 
@@ -23,8 +22,11 @@ static timespec_t TIMEOUT = {600, 0};
 // DDict type used by this proxy simulation:
 //   keys  : strings (e.g. "check-run", "y.<rank>")
 //   values: 1D vectors of doubles
+// Updated for Dragon 0.15: use built-in SerializableDoubleVector (SerializableBase)
+// instead of custom serializer. Wire format is identical (size_t count + raw doubles)
+// so Python NumPy1DPickler remains compatible.
 using SimDDict = dragon::DDict<dragon::SerializableString,
-                               custom::SerializableDoubleVector>;
+                               dragon::SerializableDoubleVector>;
 
 // Logger
 static FILE *g_log_fp = nullptr;
@@ -89,8 +91,8 @@ int check_run(MPI_Comm comm, SimDDict *dd)
 
     if (rank == 0) {
         if (dd->contains(run_key)) {
-            custom::SerializableDoubleVector run_val = (*dd)[run_key];
-            const std::vector<double> &run_val_vec = run_val.getVal();
+            dragon::SerializableDoubleVector run_val = (*dd)[run_key];
+            const std::vector<double> run_val_vec = run_val.val();
             if (!run_val_vec.empty()) {
                 exit_val = static_cast<int>(run_val_vec[0]);
             }
@@ -241,7 +243,7 @@ int main(int argc, char *argv[])
         if (on_gpu) {
             Q.memcpy(U_host.data(), U_gpu, N * sizeof(double)).wait();
         }
-        custom::SerializableDoubleVector U_value(U_host);
+        dragon::SerializableDoubleVector U_value(U_host);
         dd[U_key] = U_value;
         double put_end = MPI_Wtime();
         if (iter > 0) put_time += put_end - put_start;

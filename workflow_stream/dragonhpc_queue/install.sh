@@ -24,7 +24,7 @@ fi
 # Create venv and install dragon
 python -m venv --clear "$DRAGON_ENV" --system-site-packages
 source "$DRAGON_ENV/bin/activate"
-pip install dragonhpc==0.14.0
+pip install dragonhpc==0.15.0
 if [ "$SYSTEM" = "aurora" ]; then
     dragon-config add --ofi-runtime-lib=/opt/cray/libfabric/1.22.0/lib64
 elif [ "$SYSTEM" = "polaris" ]; then
@@ -34,4 +34,3 @@ fi
 echo
 echo "Install complete."
 echo "  venv:               $DRAGON_ENV"
-

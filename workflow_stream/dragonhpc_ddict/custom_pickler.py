@@ -1,16 +1,10 @@
 # ---------------------------------------------------------------------------
-# Custom picklers matching the C++ client's serialization format
+# Custom picklers matching the C++ DDict serialization format (Dragon 0.15)
 #
-# The C++ producer writes keys as `dragon::SerializableString` and values as
-# `dragon::SerializableDouble2DVector`. Those classes use their own binary
-# layout (not Python pickle), so cloudpickle.loads chokes on the bytes. We
-# replicate that layout here with `dumps`/`loads` (key) and `dump`/`load`
-# (value) so the Python client can interoperate with the C++ client.
-#
-# Serialization formats (from dragon/src/lib/serializable.cpp):
+# Wire format for built-in types:
 #   SerializableString       : size_t length || raw bytes  (native endian)
-#   SerializableDouble2DVector: size_t nrows || size_t ncols || nrows*ncols
-#                               float64 values, row-major (native endian)
+#   SerializableDoubleVector : size_t n || n * sizeof(double) raw bytes
+#   Serializable2DDoubleMatrix: size_t nrows || nrows * (size_t ncols || ncols*double)
 # ---------------------------------------------------------------------------
 
 import struct
@@ -37,52 +31,30 @@ class NumPy2DPickler:
         self._data_type = data_type
 
     def dump(self, nparr, file) -> None:
-
-        # write the dimension of the array
         size_t_size = ctypes.sizeof(ctypes.c_size_t)
         nrow, ncol = nparr.shape
         bytes_nrow = nrow.to_bytes(size_t_size, byteorder=sys.byteorder)
-        bytes_ncol = ncol.to_bytes(size_t_size, byteorder=sys.byteorder)
         file.write(bytes_nrow)
-
-        # Write the 2D array as a sequence of 1D array rows. Numpy's
-        # default is that rows are guaranteed contiguous. If your
-        # application had completely contiguous data, then crafting
-        # a new pickler and writing your own C++ serializable class
-        # would be in order. Otherwise, this should work for most
-        # default numpy matrices.
-
         for i in range(nrow):
-            mv = memoryview(nparr[i])
-            bobj = mv.tobytes()
-            file.write(bytes_ncol) # The C++ (de)serialization for vector 1D expects this.
-            file.write(bobj)
-
+            bytes_ncol = ncol.to_bytes(size_t_size, byteorder=sys.byteorder)
+            file.write(bytes_ncol)
+            file.write(nparr[i].tobytes())
 
     def load(self, file):
-
-        obj = None
-
-        # read the dimension of the array
         size_t_size = ctypes.sizeof(ctypes.c_size_t)
         nrow = int.from_bytes(file.read(size_t_size), sys.byteorder)
         item_size = np.dtype(self._data_type).itemsize
-
-        try:
-            while True:
-                ncol = int.from_bytes(file.read(size_t_size), sys.byteorder)
-                data = file.read(ncol*item_size)
-                if obj is None:
-                    # convert bytes to bytearray
-                    view = memoryview(data)
-                    obj = bytearray(view)
-                else:
-                    obj.extend(data)
-        except EOFError:
-            pass
-
-        ret_arr = np.frombuffer(obj, dtype=self._data_type).reshape((nrow, ncol))
-
+        rows = []
+        for _ in range(nrow):
+            ncol = int.from_bytes(file.read(size_t_size), sys.byteorder)
+            data = file.read(ncol*item_size)
+            arr = np.frombuffer(data, dtype=self._data_type).copy()
+            rows.append(arr)
+        # Reconstruct 2D
+        if rows:
+            ret_arr = np.vstack(rows).reshape((nrow, ncol))
+        else:
+            ret_arr = np.empty((0,0), dtype=self._data_type)
         return ret_arr
 
 
@@ -92,39 +64,17 @@ class NumPy1DPickler:
         self._data_type = data_type
 
     def dump(self, nparr, file) -> None:
-
-        # write the dimension of the array
+        # Dragon 0.15 built-in vector: single size_t + raw data
         size_t_size = ctypes.sizeof(ctypes.c_size_t)
         ncol = nparr.shape[0]
         bytes_ncol = ncol.to_bytes(size_t_size, byteorder=sys.byteorder)
         file.write(bytes_ncol)
-
-        mv = memoryview(nparr[0])
-        bobj = mv.tobytes()
-        file.write(bytes_ncol) # The C++ (de)serialization for vector 1D expects this.
-        file.write(bobj)
-
+        file.write(nparr.tobytes())
 
     def load(self, file):
-
-        obj = None
-
-        # read the dimension of the array
         size_t_size = ctypes.sizeof(ctypes.c_size_t)
         ncol = int.from_bytes(file.read(size_t_size), sys.byteorder)
         item_size = np.dtype(self._data_type).itemsize
-
-        try:
-            data = file.read(ncol*item_size)
-            if obj is None:
-                # convert bytes to bytearray
-                view = memoryview(data)
-                obj = bytearray(view)
-            else:
-                obj.extend(data)
-        except EOFError:
-            pass
-
-        ret_arr = np.frombuffer(obj, dtype=self._data_type)
-
+        data = file.read(ncol*item_size)
+        ret_arr = np.frombuffer(data, dtype=self._data_type).copy()
         return ret_arr

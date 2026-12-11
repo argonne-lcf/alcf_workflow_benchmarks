@@ -33,13 +33,18 @@ if [ -z "$DRAGON_ROOT" ] || [ ! -d "$DRAGON_ROOT" ]; then
     exit 1
 fi
 echo "Using DRAGON_ROOT=$DRAGON_ROOT"
+echo "Dragon version: $(python -c "import dragon; print(dragon.__version__)")"
 
-# Build producer.cpp 
+# Build producer.cpp (with SYCL for GPU-resident producer buffers)
 # _GLIBCXX_USE_CXX11_ABI=0 resolves an ABI conflict with the Dragon wheel's prebuilt library.
+# For Dragon 0.15+, producer.cpp uses built-in Serializable types, so we only compile producer.cpp.
+# cpp_serializers.* are kept for reference but not needed.
 mpicxx -O3 -std=c++17 -fsycl \
-  -D_GLIBCXX_USE_CXX11_ABI=0 \
+  \
   -I"$DRAGON_ROOT/include" \
-  producer.cpp cpp_serializers.cpp \
+  producer.cpp \
   -L"$DRAGON_ROOT/lib" -Wl,-rpath,"$DRAGON_ROOT/lib" \
   -ldragon -ldl \
   -o producer
+
+echo "Build complete: ./producer"
