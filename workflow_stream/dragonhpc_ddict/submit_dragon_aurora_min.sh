@@ -28,6 +28,7 @@ echo Logs will be written to $LOG_DIR
 
 # Load modules
 module load frameworks
+module load xpu-smi
 module list
 source "$DRAGON_ENV/bin/activate"
 
